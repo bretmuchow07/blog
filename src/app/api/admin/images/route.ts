@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { getDb } from '@/db';
 import { images } from '@/db/schema';
 import { isAuthenticated } from '@/lib/auth';
@@ -28,6 +29,16 @@ const EXT_TO_MIME: Record<string, string> = {
 // 700 KB raw limit (~933 KB base64, safely under D1's 1 MB parameter/row limit)
 const MAX_IMAGE_SIZE_BYTES = 700 * 1024;
 
+const CREATE_IMAGES_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS \`images\` (
+  \`id\` text PRIMARY KEY NOT NULL,
+  \`filename\` text NOT NULL,
+  \`mime_type\` text NOT NULL,
+  \`size\` integer NOT NULL,
+  \`data\` text NOT NULL,
+  \`created_at\` integer NOT NULL
+);`;
+
 function uint8ArrayToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000;
   let binary = '';
@@ -43,6 +54,17 @@ function resolveMimeType(file: File): string {
   }
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   return EXT_TO_MIME[ext] ?? file.type;
+}
+
+function extractErrorDetails(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const causeMsg =
+    err.cause instanceof Error
+      ? err.cause.message
+      : err.cause
+        ? String(err.cause)
+        : '';
+  return [err.message, causeMsg].filter(Boolean).join(' | ');
 }
 
 export async function POST(req: NextRequest) {
@@ -84,14 +106,28 @@ export async function POST(req: NextRequest) {
     const id = crypto.randomUUID();
     const filename = file.name.slice(0, 200) || 'image';
 
-    const db = await getDb();
-    await db.insert(images).values({
+    const record = {
       id,
       filename,
       mime_type: mimeType,
       size: file.size,
       data: base64Data,
-    });
+    };
+
+    const db = await getDb();
+    try {
+      await db.insert(images).values(record);
+    } catch (insertErr) {
+      const details = extractErrorDetails(insertErr);
+      if (details.toLowerCase().includes('no such table')) {
+        // Fallback if remote D1 migration hasn't been applied yet
+        const { env } = await getCloudflareContext({ async: true });
+        await env.DB.prepare(CREATE_IMAGES_TABLE_SQL).run();
+        await db.insert(images).values(record);
+      } else {
+        throw insertErr;
+      }
+    }
 
     return NextResponse.json(
       {
@@ -105,21 +141,18 @@ export async function POST(req: NextRequest) {
     );
   } catch (err) {
     console.error('[POST /api/admin/images]', err);
-    const message = err instanceof Error ? err.message : '';
-    if (message.includes('no such table')) {
-      return NextResponse.json(
-        { error: 'Images table not initialized. Run remote D1 migrations.' },
-        { status: 500 }
-      );
-    }
-    if (message.includes('SQLITE_TOOBIG') || message.includes('too big')) {
+    const details = extractErrorDetails(err);
+    if (
+      details.includes('SQLITE_TOOBIG') ||
+      details.toLowerCase().includes('too big')
+    ) {
       return NextResponse.json(
         { error: 'Image exceeds database row size limit.' },
         { status: 413 }
       );
     }
     return NextResponse.json(
-      { error: 'Failed to upload image.' },
+      { error: `Failed to upload image: ${details || 'Unknown error'}` },
       { status: 500 }
     );
   }
