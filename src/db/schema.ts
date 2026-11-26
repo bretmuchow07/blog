@@ -51,6 +51,24 @@ export const posts = sqliteTable(
   ]
 );
 
+// ─── images ───────────────────────────────────────────────────────────────────
+// Uploaded article images stored in D1 and served via /api/images/[id]
+// ─────────────────────────────────────────────────────────────────────────────
+export const images = sqliteTable('images', {
+  id: text('id')
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID()),
+  filename: text('filename').notNull(),
+  mime_type: text('mime_type').notNull(),
+  size: integer('size').notNull(),
+  data: text('data').notNull(), // Base64-encoded image bytes
+  created_at: integer('created_at', { mode: 'timestamp' })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // ─── TypeScript types inferred from schema ────────────────────────────────────
 export type Post = typeof posts.$inferSelect;
 export type NewPost = typeof posts.$inferInsert;
+export type ImageRecord = typeof images.$inferSelect;
+export type NewImageRecord = typeof images.$inferInsert;

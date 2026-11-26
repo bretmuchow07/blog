@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   MDXEditor,
   type MDXEditorMethods,
@@ -16,12 +16,14 @@ import {
   tablePlugin,
   linkPlugin,
   linkDialogPlugin,
+  imagePlugin,
   toolbarPlugin,
   diffSourcePlugin,
   UndoRedo,
   BoldItalicUnderlineToggles,
   BlockTypeSelect,
   CreateLink,
+  InsertImage,
   InsertTable,
   InsertCodeBlock,
   ListsToggle,
@@ -66,6 +68,37 @@ export default function InitializedMDXEditor({
   ...props
 }: EditorProps) {
   const [isLightMode, setIsLightMode] = useState(false);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
+
+  const handleImageUpload = useCallback(async (image: File): Promise<string> => {
+    setImageUploadError(null);
+    setIsUploadingImage(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', image);
+
+      const res = await fetch('/api/admin/images', {
+        method: 'POST',
+        body: formData,
+      });
+
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error ?? 'Failed to upload image.');
+      }
+
+      const data = (await res.json()) as { url: string };
+      return data.url;
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to upload image.';
+      setImageUploadError(message);
+      throw err;
+    } finally {
+      setIsUploadingImage(false);
+    }
+  }, []);
 
   useEffect(() => {
     const updateTheme = () => {
@@ -86,6 +119,30 @@ export default function InitializedMDXEditor({
         isLightMode ? 'light-theme' : 'dark-theme'
       } rounded-md border border-[var(--border-color)] bg-[var(--surface-bg)] overflow-hidden transition-all focus-within:border-[var(--accent)] focus-within:ring-1 focus-within:ring-[var(--accent)]`}
     >
+      {(isUploadingImage || imageUploadError) && (
+        <div
+          className={`flex items-center justify-between px-3 py-1.5 border-b border-[var(--border-color)] font-mono text-xs ${
+            imageUploadError
+              ? 'bg-[var(--accent-secondary)]/10 text-[var(--accent-secondary)]'
+              : 'bg-[var(--surface-subtle)] text-[var(--accent)]'
+          }`}
+        >
+          <span>
+            {isUploadingImage
+              ? 'Uploading image…'
+              : `Image upload failed: ${imageUploadError}`}
+          </span>
+          {imageUploadError && !isUploadingImage && (
+            <button
+              type="button"
+              onClick={() => setImageUploadError(null)}
+              className="hover:opacity-80 ml-3"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      )}
       <MDXEditor
         ref={editorRef}
         markdown={markdown}
@@ -115,6 +172,9 @@ export default function InitializedMDXEditor({
           tablePlugin(),
           linkPlugin(),
           linkDialogPlugin(),
+          imagePlugin({
+            imageUploadHandler: handleImageUpload,
+          }),
           markdownShortcutPlugin(),
           diffSourcePlugin({ viewMode: 'rich-text' }),
           toolbarPlugin({
@@ -139,6 +199,7 @@ export default function InitializedMDXEditor({
                             <span className="w-px h-4 bg-[var(--border-color)] mx-1" />
                             <ListsToggle />
                             <CreateLink />
+                            <InsertImage />
                             <InsertTable />
                             <InsertCodeBlock />
                           </>

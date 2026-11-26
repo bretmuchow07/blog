@@ -197,7 +197,7 @@ export default function PostForm({ initialValues = {}, action }: PostFormProps) 
       </Field>
 
       {/* Content — Rich WYSIWYG Markdown Editor */}
-      <Field label="Content" hint="WYSIWYG Markdown — type # for headings, - for lists, or use the toolbar">
+      <Field label="Content" hint="WYSIWYG Markdown — type # for headings, drag/paste or use toolbar to upload images">
         <ForwardRefEditor
           ref={editorRef}
           markdown={content}
