@@ -61,6 +61,68 @@ const supportedCodeLanguages = {
   '': 'Plain Text',
 };
 
+const MAX_UPLOAD_BYTES = 650 * 1024;
+const MAX_IMAGE_DIMENSION = 1920;
+
+async function optimizeImageForUpload(file: File): Promise<File> {
+  const skipTypes = new Set([
+    'image/gif',
+    'image/svg+xml',
+    'image/x-icon',
+    'image/vnd.microsoft.icon',
+  ]);
+  const directlyAllowed = new Set([
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'image/avif',
+  ]);
+
+  if (
+    skipTypes.has(file.type) ||
+    (directlyAllowed.has(file.type) && file.size <= MAX_UPLOAD_BYTES)
+  ) {
+    return file;
+  }
+
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    return file;
+  }
+
+  try {
+    const scale = Math.min(
+      1,
+      MAX_IMAGE_DIMENSION / Math.max(bitmap.width, bitmap.height)
+    );
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+
+    ctx.drawImage(bitmap, 0, 0, width, height);
+
+    for (const quality of [0.85, 0.7, 0.55]) {
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/webp', quality)
+      );
+      if (blob && (blob.size <= MAX_UPLOAD_BYTES || quality === 0.55)) {
+        const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
+        return new File([blob], `${baseName}.webp`, { type: 'image/webp' });
+      }
+    }
+    return file;
+  } finally {
+    bitmap.close();
+  }
+}
+
 export default function InitializedMDXEditor({
   editorRef,
   markdown,
@@ -75,8 +137,9 @@ export default function InitializedMDXEditor({
     setImageUploadError(null);
     setIsUploadingImage(true);
     try {
+      const optimizedImage = await optimizeImageForUpload(image);
       const formData = new FormData();
-      formData.append('file', image);
+      formData.append('file', optimizedImage);
 
       const res = await fetch('/api/admin/images', {
         method: 'POST',
